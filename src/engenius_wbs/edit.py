@@ -21,13 +21,14 @@ from .auth import Role
 from .config import nfkc
 from .parse import DEP_RE, parse_deps
 from .rows import EditError, check_cycles, check_open, cycle_uids
-from .store import Store, _units, split_deliverables
+from .store import UNDO_KINDS, Store, _units, split_deliverables
 
 FIELDS = ("duration", "start", "preds", "name", "man_hours", "staff", "deliverables", "fix_relax")
 LEAF_ONLY = ("duration", "start", "man_hours")
 LABEL = {"duration": "기간(평일)", "start": "시작 하한", "preds": "선행", "name": "이름", "man_hours": "Man Hours", "staff": "투입인력", "deliverables": "산출물",
-         "fix_relax": "느슨함(평일)", "relax": "느슨함(평일)", "add": "추가", "delete": "삭제", "move": "위치(WBS)", "children": "하위 줄", "ungroup": "풀기", "shift": "일정 옮김"}
-KIND_KO = {"edit": "칸 고치기", "rows": "줄 편집", "snapshot": "판 확정", "lock": "편집 열고 닫기"}
+         "fix_relax": "느슨함(평일)", "relax": "느슨함(평일)", "add": "추가", "delete": "삭제", "move": "위치(WBS)", "children": "하위 줄", "ungroup": "풀기", "shift": "일정 옮김",
+         "restore": "되살림", "dur_text": "기간 글자", "mh_sum": "MH 합 표시", "extra": "보관 칸"}
+KIND_KO = {"edit": "칸 고치기", "rows": "줄 편집", "snapshot": "판 확정", "lock": "편집 열고 닫기", "undo": "되돌리기"}
 MAX_EDITS = 2000
 HIST_CHANGES = 60       # 이력 한 묶음에서 보내는 칸 수 (일정 옮기기는 수천 칸 — 전체 수는 n_changes)
 
@@ -124,7 +125,7 @@ def apply_edits(st: Store, cfg: dict, role: Role, base_rev: int, edits: list[dic
     uids = [m.wbs.uids[no] for no, _ in plan]
     q = ",".join("?" * len(uids))
     hit = st.db.execute(f"SELECT DISTINCT c.task_uid, x.id, x.at, x.role FROM change c JOIN txn x ON x.id = c.txn_id "
-                        f"WHERE x.kind IN ('edit', 'rows') AND c.field != 'children' AND x.id > ? AND c.task_uid IN ({q}) ORDER BY x.id", (base_rev, *uids)).fetchall()
+                        f"WHERE x.kind IN ('edit', 'rows', 'undo') AND c.field != 'children' AND x.id > ? AND c.task_uid IN ({q}) ORDER BY x.id", (base_rev, *uids)).fetchall()
     if hit:
         items = [{"uid": r["task_uid"], "no": no_of[r["task_uid"]], "wbs": tasks[no_of[r["task_uid"]]].wbs,
                   "name": tasks[no_of[r["task_uid"]]].name, "txn": r["id"], "at": r["at"], "role": r["role"]} for r in hit]
@@ -209,6 +210,11 @@ def history(st: Store, cfg: dict, uid: int | None = None, limit: int = 50) -> li
     """최근 저장 묶음 (역할 이름만). uid 를 주면 그 업무가 고쳐진 것만."""
     m = st.model(cfg)
     no_of = {u: no for no, u in m.wbs.uids.items()}
+    undone: dict[int, list[int]] = {}                         # 되돌리기 (v0.7): {저장: 그것을 되돌린 저장들}
+    for r in st.db.execute("SELECT id, note FROM txn WHERE kind = 'undo' ORDER BY id"):
+        a = (json.loads(r["note"]) if r["note"] and r["note"].startswith("{") else {}).get("undo", {}).get("txn")
+        if a:
+            undone.setdefault(a, []).append(r["id"])
     q = "SELECT * FROM txn WHERE kind != 'import'" + (" AND id IN (SELECT txn_id FROM change WHERE task_uid = ?)" if uid else "") + " ORDER BY id DESC LIMIT ?"
     out = []
     for x in st.db.execute(q, ((uid, limit) if uid else (limit,))):
@@ -221,6 +227,9 @@ def history(st: Store, cfg: dict, uid: int | None = None, limit: int = 50) -> li
             chs.append({"uid": c["task_uid"], "no": no, "wbs": t.wbs if t else "", "name": t.name if t else "(지운 업무)",
                         "field": c["field"], "label": LABEL.get(c["field"], c["field"]), "old": c["old"], "new": c["new"]})
         note = json.loads(x["note"]) if x["note"] and x["note"].startswith("{") else {}
+        rec = x["kind"] in UNDO_KINDS and bool(st.db.execute(
+            "SELECT 1 FROM undo_task WHERE txn_id = ? UNION ALL SELECT 1 FROM undo_dep_succ WHERE txn_id = ? LIMIT 1", (x["id"], x["id"])).fetchone())
         out.append({"txn": x["id"], "at": x["at"], "role": x["role"], "kind": x["kind"], "kind_ko": KIND_KO.get(x["kind"], x["kind"]),
-                    "note": note, "changes": chs, "n_changes": total})
+                    "note": note, "changes": chs, "n_changes": total,
+                    "can_undo": rec, "undone_by": undone.get(x["id"], []), "undo_of": (note.get("undo") or {}).get("txn")})
     return out

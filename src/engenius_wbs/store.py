@@ -13,6 +13,8 @@ DB 에 두는 것과 계산하는 것:
 
 스키마 판 2 (S5): 판 확정 사본(snapshot·snap_task·snap_dep) · 수정 요청(request) 표를 더함. 판 1 DB 는 열 때 표만 더해 올린다.
 판 번호(rev) = 일정을 바꾼 저장(DATA_KINDS)의 마지막 txn id — 판 확정·편집 열고 닫기는 이력에 남지만 판 번호를 올리지 않는다.
+스키마 판 3 (v0.7 되돌리기, docs/07 4장): 저장(UNDO_KINDS)마다 바뀌는 줄의 저장 전 모습을 트리거가 undo_task·undo_dep 에 남긴다
+(최근 UNDO_KEEP 건). 판 2 DB 는 열 때 표·트리거만 더한다 — 그 전의 저장은 되돌릴 수 없다 (meta undo_from).
 """
 from __future__ import annotations
 
@@ -36,8 +38,10 @@ from .config import nfkc, norm_header
 from .parse import DEP_RE, Dep, Task, Wbs, find_header, link_tree, parse_date, parse_duration, read_wbs
 from .schedule import EPS, ONE, event_values, finish_date, forward, start_date, widx
 
-SCHEMA_VERSION = 2
-DATA_KINDS = ("import", "edit", "rows")      # 일정을 바꾸는 저장 (판 번호를 올림)
+SCHEMA_VERSION = 3
+DATA_KINDS = ("import", "edit", "rows", "undo")      # 일정을 바꾸는 저장 (판 번호를 올림)
+UNDO_KINDS = ("edit", "rows", "undo")                # 되돌릴 수 있는 저장 — 저장 전 모습을 남긴다 (undo.py)
+UNDO_KEEP = 100                                      # 저장 전 모습을 남겨 두는 최근 저장 수
 INDENT_CHARS = " 　 "
 CELL = "@cell"          # start_text·finish_text: 엑셀 날짜 셀이었음 / dur_text: 숫자 셀이었음
 UID_HEADER = "UID"
@@ -114,6 +118,55 @@ CREATE TABLE IF NOT EXISTS request (          -- 수정 요청 (일정을 바꾸
   result_uid INTEGER REFERENCES task(uid)     -- 처리하며 만들었거나 고친 업무
 );
 CREATE INDEX IF NOT EXISTS request_to ON request(to_module, status);
+"""
+
+# 스키마 판 3 (v0.7 되돌리기) — 저장 전 모습. '지금 저장' = txn 의 마지막 줄 (저장 경로는 모두 txn 을 먼저 만들고 고친다).
+# 날짜(start·finish)는 다시 짜는 값이라 트리거가 보지 않는다 (같이 적어 두기만) — 요약 날짜를 직접 옮기는 곳은 Store.keep_before.
+_UCOLS = ("parent_uid", "pos", "name", "duration_days", "dur_text", "work_days", "start_floor", "start", "finish", "start_text", "finish_text",
+          "staff", "man_hours", "mh_sum", "deliverables", "extra", "deleted")
+_UC = ", ".join(_UCOLS)
+_CUR = "(SELECT MAX(id) FROM txn)"
+_GATE = f"(SELECT kind FROM txn ORDER BY id DESC LIMIT 1) IN {UNDO_KINDS!r}"
+_DEP_KEEP = (f"INSERT INTO undo_dep_succ(txn_id, succ_uid) VALUES({_CUR}, X.succ_uid); "
+             f"INSERT INTO undo_dep SELECT {_CUR}, succ_uid, id, pred_uid, ord, type, lag_days, lag_text, suffix, relax_days FROM dep WHERE succ_uid = X.succ_uid; "
+             f"INSERT OR IGNORE INTO undo_task(txn_id, uid, {_UC}) SELECT {_CUR}, uid, {_UC} FROM task WHERE uid = X.succ_uid;")
+_DEP_WHEN = f"{_GATE} AND NOT EXISTS (SELECT 1 FROM undo_dep_succ WHERE txn_id = {_CUR} AND succ_uid = X.succ_uid)"
+SCHEMA_3 = f"""
+CREATE TABLE IF NOT EXISTS undo_task (          -- 그 저장이 처음 건드리기 직전의 업무 줄 (absent = 그 저장에서 새로 생긴 줄)
+  txn_id INTEGER NOT NULL, uid INTEGER NOT NULL, absent INTEGER NOT NULL DEFAULT 0,
+  parent_uid INTEGER, pos INTEGER, name TEXT, duration_days REAL, dur_text TEXT, work_days REAL, start_floor TEXT,
+  start TEXT, finish TEXT, start_text TEXT, finish_text TEXT, staff REAL, man_hours REAL, mh_sum INTEGER, deliverables TEXT, extra TEXT, deleted INTEGER,
+  PRIMARY KEY (txn_id, uid)
+);
+CREATE INDEX IF NOT EXISTS undo_task_uid ON undo_task(uid, txn_id);
+CREATE TABLE IF NOT EXISTS undo_dep_succ (txn_id INTEGER NOT NULL, succ_uid INTEGER NOT NULL, PRIMARY KEY (txn_id, succ_uid));
+CREATE INDEX IF NOT EXISTS undo_dep_succ_uid ON undo_dep_succ(succ_uid, txn_id);
+CREATE TABLE IF NOT EXISTS undo_dep (           -- 그 저장이 처음 건드리기 직전의 선행 목록 (후속 업무마다 통째)
+  txn_id INTEGER NOT NULL, succ_uid INTEGER NOT NULL, id INTEGER NOT NULL, pred_uid INTEGER NOT NULL, ord INTEGER NOT NULL,
+  type TEXT NOT NULL, lag_days REAL, lag_text TEXT NOT NULL, suffix TEXT NOT NULL, relax_days REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS undo_dep_k ON undo_dep(txn_id, succ_uid);
+CREATE TRIGGER IF NOT EXISTS undo_task_upd BEFORE UPDATE OF parent_uid, pos, name, dur_text, work_days, start_floor, start_text, finish_text,
+  staff, man_hours, mh_sum, deliverables, extra, deleted ON task WHEN {_GATE}
+BEGIN
+  INSERT OR IGNORE INTO undo_task(txn_id, uid, {_UC}) VALUES({_CUR}, OLD.uid, {', '.join('OLD.' + c for c in _UCOLS)});
+END;
+CREATE TRIGGER IF NOT EXISTS undo_task_ins AFTER INSERT ON task WHEN {_GATE}
+BEGIN
+  INSERT OR IGNORE INTO undo_task(txn_id, uid, absent) VALUES({_CUR}, NEW.uid, 1);
+END;
+CREATE TRIGGER IF NOT EXISTS undo_dep_del BEFORE DELETE ON dep WHEN {_DEP_WHEN.replace('X.', 'OLD.')}
+BEGIN {_DEP_KEEP.replace('X.', 'OLD.')} END;
+CREATE TRIGGER IF NOT EXISTS undo_dep_upd BEFORE UPDATE ON dep WHEN {_DEP_WHEN.replace('X.', 'OLD.')}
+BEGIN {_DEP_KEEP.replace('X.', 'OLD.')} END;
+CREATE TRIGGER IF NOT EXISTS undo_dep_ins BEFORE INSERT ON dep WHEN {_DEP_WHEN.replace('X.', 'NEW.')}
+BEGIN {_DEP_KEEP.replace('X.', 'NEW.')} END;
+CREATE TRIGGER IF NOT EXISTS undo_prune AFTER INSERT ON txn WHEN NEW.kind IN {UNDO_KINDS!r}
+BEGIN
+  DELETE FROM undo_task WHERE txn_id < (SELECT MIN(id) FROM (SELECT id FROM txn WHERE kind IN {UNDO_KINDS!r} ORDER BY id DESC LIMIT {UNDO_KEEP}));
+  DELETE FROM undo_dep WHERE txn_id < (SELECT MIN(id) FROM (SELECT id FROM txn WHERE kind IN {UNDO_KINDS!r} ORDER BY id DESC LIMIT {UNDO_KEEP}));
+  DELETE FROM undo_dep_succ WHERE txn_id < (SELECT MIN(id) FROM (SELECT id FROM txn WHERE kind IN {UNDO_KINDS!r} ORDER BY id DESC LIMIT {UNDO_KEEP}));
+END;
 """
 
 
@@ -209,12 +262,14 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys = ON")
         if not self.db.execute("SELECT 1 FROM sqlite_master WHERE name = 'meta'").fetchone():
-            self.db.executescript(SCHEMA + SCHEMA_2)
+            self.db.executescript(SCHEMA + SCHEMA_2 + SCHEMA_3)
             self.set_meta("schema_version", SCHEMA_VERSION)
+            self.set_meta("undo_from", 1)
             self.db.commit()
-        elif self.meta("schema_version") == 1:          # S4 까지의 DB — 표만 더한다 (업무·이력 그대로)
-            self.db.executescript(SCHEMA_2)
+        elif self.meta("schema_version") in (1, 2):     # 옛 DB — 표·트리거만 더한다 (업무·이력 그대로). 1 = S4 까지 · 2 = v0.6 까지
+            self.db.executescript((SCHEMA_2 if self.meta("schema_version") == 1 else "") + SCHEMA_3)
             self.set_meta("schema_version", SCHEMA_VERSION)
+            self.set_meta("undo_from", self.db.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM txn").fetchone()[0])   # 이 저장부터 되돌릴 수 있다
             self.db.commit()
         elif self.meta("schema_version") != SCHEMA_VERSION:
             raise ValueError(f"DB 판({self.meta('schema_version')})이 이 코드({SCHEMA_VERSION})와 다르다: {self.path}")
@@ -250,6 +305,11 @@ class Store:
 
     def columns(self, table: str) -> list[str]:
         return [r[1] for r in self.db.execute(f"PRAGMA table_info({table})")]
+
+    def keep_before(self, uids) -> None:
+        """되돌리기용 저장 전 모습 — 트리거가 보지 않는 칸(요약 날짜)을 직접 고치기 전에 부른다 (bulk 의 날짜 없는 묶음)."""
+        for u in uids:
+            self.db.execute(f"INSERT OR IGNORE INTO undo_task(txn_id, uid, {_UC}) SELECT {_CUR}, uid, {_UC} FROM task WHERE uid = ?", (u,))
 
     def _txn(self, kind: str, role: str = "system", note: str = "") -> int:
         cur = self.db.execute("INSERT INTO txn(at, role, kind, note) VALUES(?, ?, ?, ?)",

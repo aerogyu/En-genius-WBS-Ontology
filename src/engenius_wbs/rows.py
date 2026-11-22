@@ -241,7 +241,7 @@ def apply_row_op(st: Store, cfg: dict, role: Role, base_rev: int, op: dict, dry_
     q2 = ",".join("?" * len(parents)) or "NULL"
     hit = st.db.execute(
         "SELECT DISTINCT c.task_uid, c.field, x.id, x.at, x.role FROM change c JOIN txn x ON x.id = c.txn_id "
-        f"WHERE x.kind IN ('edit', 'rows') AND x.id > ? AND (c.task_uid IN ({q1}) OR (c.field = 'children' AND c.task_uid IN ({q2}))) "
+        f"WHERE x.kind IN ('edit', 'rows', 'undo') AND x.id > ? AND (c.task_uid IN ({q1}) OR (c.field = 'children' AND c.task_uid IN ({q2}))) "
         "ORDER BY x.id", (base_rev, *targets, *parents)).fetchall()
     if hit:
         items = []

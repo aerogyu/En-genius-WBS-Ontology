@@ -56,7 +56,7 @@ def shift(st: Store, cfg: dict, role: Role, base_rev: int, uid: int | None, days
     scope_uids = {uids[no] for no in scope_nos}
     hit = [r for r in st.db.execute(
         "SELECT DISTINCT c.task_uid, x.id, x.at, x.role FROM change c JOIN txn x ON x.id = c.txn_id "
-        "WHERE x.kind IN ('edit', 'rows') AND c.field != 'children' AND x.id > ? ORDER BY x.id", (base_rev,)) if r["task_uid"] in scope_uids]
+        "WHERE x.kind IN ('edit', 'rows', 'undo') AND c.field != 'children' AND x.id > ? ORDER BY x.id", (base_rev,)) if r["task_uid"] in scope_uids]
     if hit:
         items = [{"uid": r["task_uid"], "no": no_of[r["task_uid"]], "wbs": tasks[no_of[r["task_uid"]]].wbs,
                   "name": tasks[no_of[r["task_uid"]]].name, "txn": r["id"], "at": r["at"], "role": r["role"]} for r in hit[:50]]
@@ -80,6 +80,7 @@ def shift(st: Store, cfg: dict, role: Role, base_rev: int, uid: int | None, days
             st.db.execute("INSERT INTO change(txn_id, task_uid, field, old, new) VALUES(?,?,?,?,?)", (txn, r["uid"], "start", r["start_floor"], d))
             st.db.execute("UPDATE task SET start_floor = ?, rev = rev + 1 WHERE uid = ?", (d, r["uid"]))
             n_floor += 1
+        st.keep_before(m.rows[no]["uid"] for no in bare)          # 날짜는 트리거가 보지 않는다 — 되돌리기용으로 직접 남김
         for no in bare:                                           # 날짜 있는 하위 업무가 없는 요약 — 적힌 날짜를 그대로 옮긴다
             r = m.rows[no]
             s, f = _iso(start_date(val0[2 * no] + days)), _iso(finish_date(val0[2 * no + 1] + days))

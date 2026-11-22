@@ -39,7 +39,7 @@ def test_schema_v1_db_is_upgraded(tmp_path):
     con.commit()
     con.close()
     with Store(db) as st:
-        assert st.meta("schema_version") == SCHEMA_VERSION == 2 and st.count() == n
+        assert st.meta("schema_version") == SCHEMA_VERSION == 3 and st.count() == n
         assert st.db.execute("SELECT COUNT(*) FROM snapshot").fetchone()[0] == 0
         # 판 사본 표의 열 = 업무·선행 표의 열 (나중에 열을 더하면 둘 다 고칠 것)
         assert st.columns("snap_task")[1:] == st.columns("task")

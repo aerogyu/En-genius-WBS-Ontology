@@ -41,6 +41,7 @@ select,input{background:var(--card);color:var(--fg);border:1px solid var(--line)
 .menu .mb label{display:flex;gap:6px;align-items:center;cursor:pointer;white-space:nowrap}.menu .mb .mr{display:flex;gap:8px;align-items:center;white-space:nowrap}
 #pend{padding:5px 14px;border-bottom:1px solid var(--acc);background:var(--chip);display:none;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px}#pendMsg{font-size:12px}
 #shiftDlg{position:fixed;right:18px;top:118px;z-index:30;width:380px;max-width:calc(100vw - 24px);background:var(--card);border:1px solid var(--acc);border-radius:10px;padding:10px 12px;display:none;box-shadow:0 6px 24px rgba(0,0,0,.25);font-size:13px}
+.undoBox{border-left:3px solid var(--acc);padding:4px 8px;margin:4px 0 6px 10px;font-size:12px;background:var(--bg)}.undoBox:empty{display:none}.undoBox button{font:inherit;padding:2px 9px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}.undoBox button.pri{background:var(--acc);color:#fff;border-color:var(--acc)}
 #dragTip{position:fixed;z-index:40;display:none;pointer-events:none;background:var(--fg);color:var(--bg);padding:3px 8px;border-radius:6px;font-size:12px;white-space:nowrap}
 body.gdragging,body.gdragging *{cursor:grabbing!important;user-select:none}
 #shiftDlg .hd{display:flex;align-items:center;margin-bottom:2px}#shiftDlg .hd .x{margin-left:auto;cursor:pointer;color:var(--mut);padding:0 4px}
@@ -905,6 +906,29 @@ const SRV={role:window.__WBS_ROLE__||{kind:"viewer",module_uid:null},hist:null,
   const no=[...ED.keys()].filter(n=>!this.can(n));
   return `<div style="margin:6px 0"><button class="pri" id="srvSave"${no.length?" disabled":""}>서버에 저장 (${ED.size}업무)</button> <span id="srvMsg" class="mut" style="font-size:12px">${no.length?`<span class="err">내 모듈이 아닌 업무 ${no.length}개 (${no.slice(0,5).join(", ")}${no.length>5?" …":""}) — 되돌린 뒤 저장</span>`:"저장하면 모든 사람 화면에 반영 · 이력에 역할 이름으로 남음"}</span></div>`},
  histBox(){return `<div class="edbox" id="srvHist"><b>최근 저장</b> <span class="mut" style="font-size:12px">불러오는 중…</span></div>`},
+ // ---- 저장 되돌리기 (v0.7) — 미리 계산(서버가 해 보고 되돌림) → 확인 → 저장 → 새로 불러옴. 관리자 = 모든 저장 · 리더 = 자기 역할 저장 ----
+ canUndo(x){if(!x.can_undo||this.locked()||(x.undone_by||[]).length)return false;   // 이미 되돌린 저장은 그 되돌리기를 되돌리면(다시 하기) 됨
+ const r=this.role;return r.kind==="admin"||(r.kind==="leader"&&x.role===r.label)},
+ undoLink(x,pre){return this.canUndo(x)?` <span class="lnk" data-undo="${x.txn}" data-ub="${pre}${x.txn}" title="이 저장 전 값으로 되돌립니다 — 미리 계산해 보여 준 뒤 확인하면 저장">↩ 되돌리기</span>`:""},
+ histTag(x){const n=x.note||{};let s="";if(x.kind==="undo"&&n.undo)s+=` <b>↩ #${n.undo.txn} 되돌림</b> <span class="mut">(${esc(n.undo.what||"")}${n.undo.role?" · "+esc(n.undo.role):""})</span>`;
+  if(x.undone_by&&x.undone_by.length)s+=` <span class="mut">· #${x.undone_by.join(", #")} 에서 되돌림</span>`;return s},
+ bindUndo(el){el.querySelectorAll("[data-undo]").forEach(a=>a.onclick=()=>this.undoOpen(+a.dataset.undo,$(a.dataset.ub)))},
+ async undoCall(tx,dry){try{const r=await fetch("api/undo",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({txn:tx,base_rev:D.server.rev,dry_run:dry})});
+   return{ok:r.ok,status:r.status,j:await r.json().catch(()=>({error:"서버 응답을 읽지 못함"}))}}catch(e){return{ok:false,status:0,j:{error:"서버에 닿지 못함"}}}},
+ undoErr(r){const j=r.j,it=j.items||[],items=it.slice(0,8).map(i=>`${i.no??""} ${esc(i.name||"")}${i.field?` · ${esc(i.field)}`:""}${i.txn?` <span class="mut">(#${i.txn}${i.role?" "+esc(i.role):""}${i.at?" "+esc(i.at.replace("T"," ")):""})</span>`:""}`).join("<br>");
+  return `<span class="err">${esc(j.error||("되돌리기 실패 "+r.status))}</span>`+(items?`<div>${items}${it.length>8?`<br>… 외 ${it.length-8}`:""}</div>`:"")+(/판 뒤/.test(j.error||"")?` <span class="mut">— 새로 고침 뒤 다시</span>`:"")},
+ async undoOpen(tx,box){if(!box)return;if(box.dataset.open==="1"){box.innerHTML="";box.dataset.open="";return}box.dataset.open="1";
+  if(ED.size||SHIFT){box.innerHTML=`<span class="err">저장 안 한 고침이 있습니다 — 화면 위 저장 막대에서 저장하거나 되돌린 뒤 되돌리기</span>`;return}
+  box.innerHTML=`<span class="mut">미리 계산 중…</span>`;const r=await this.undoCall(tx,true);if(box.dataset.open!=="1")return;
+  if(!r.ok){box.innerHTML=this.undoErr(r);return}
+  const j=r.j,ch=j.changes||[];
+  box.innerHTML=`되돌리면 — <b>#${tx} ${esc(j.what)}</b> <span class="mut">(${esc(j.of_role||"")} ${esc((j.of_at||"").replace("T"," "))})</span> 전 값으로<br>업무 ${j.tasks}곳 · 칸 ${j.cells}개 · 날짜 바뀌는 업무 ${j.moved.toLocaleString()} · 사업 완료 ${esc(j.end_before||"-")} → <b>${esc(j.end_after||"-")}</b>`+
+   ch.slice(0,8).map(c=>`<div style="padding-left:8px">${c.no!=null?c.no+" ":""}${esc(c.name)} · ${esc(c.label)} ${esc(c.old??"-")} → ${esc(c.new??"-")}</div>`).join("")+(j.cells>8?`<div class="mut" style="padding-left:8px">… 외 ${(j.cells-8).toLocaleString()}칸</div>`:"")+
+   `<div style="margin-top:4px"><button class="pri" data-go>이 저장 되돌리기</button> <button data-no>취소</button> <span class="mut">되돌리기도 저장 한 건으로 남습니다 — 그것을 다시 되돌리면 원래대로</span></div>`;
+  box.querySelector("[data-no]").onclick=()=>{box.innerHTML="";box.dataset.open=""};
+  box.querySelector("[data-go]").onclick=async ev=>{ev.target.disabled=true;ev.target.textContent="되돌리는 중…";const r2=await this.undoCall(tx,false);
+   if(r2.ok){box.innerHTML=`<b>되돌림</b> (판 #${r2.j.rev}) · 날짜 바뀐 업무 ${r2.j.moved.toLocaleString()} · 사업 완료 ${esc(r2.j.end_before||"-")} → ${esc(r2.j.end_after||"-")} — 새로 불러옴`;setTimeout(()=>location.reload(),700)}
+   else box.innerHTML=this.undoErr(r2)}},
  canShift(no){const r=this.role;if(this.locked())return false;if(r.kind==="admin")return true;return r.kind==="leader"&&no!=null&&UID.get(this.lv1(no))===r.module_uid},
  async shiftSave(b,m){b.disabled=true;m.textContent="저장 중…";
   try{const r=await fetch("api/shift",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({base_rev:D.server.rev,uid:SHIFT.no==null?null:UID.get(SHIFT.no),days:SHIFT.days})});
@@ -922,15 +946,15 @@ const SRV={role:window.__WBS_ROLE__||{kind:"viewer",module_uid:null},hist:null,
  async loadHist(){const el=$("srvHist");if(!el)return;try{if(!this.hist){const r=await fetch("api/history?limit=30",{cache:"no-store"});this.hist=r.ok?await r.json():[]}}catch(e){this.hist=[]}
   const h=this.hist;let s=`<b>최근 저장</b>`;if(!h.length)s+=` <span class="mut" style="font-size:12px">아직 없음</span>`;
   for(const x of h){const n=x.note||{};s+=`<div class="it" style="display:block"><span class="mut">#${x.txn} ${esc(x.at.replace("T"," "))} · ${esc(x.role)}</span>`+
-   (n.shift?` <b>일정 옮기기 ${esc(n.shift.scope)} ${n.shift.days>0?"+":""}${n.shift.days} 평일</b>`:x.kind==="snapshot"?` <b>판 확정 ‘${esc(n.label||"")}’</b>`:x.kind==="lock"?` <b>${n.open?"편집 열음":"편집 닫음"}</b>${n.note?" "+esc(n.note):""}`:"")+(n.moved!=null?` <span class="mut">· 날짜 바뀐 업무 ${n.moved} · 완료 ${esc(n.end_before||"")} → ${esc(n.end_after||"")}</span>`:"");
+   (n.shift?` <b>일정 옮기기 ${esc(n.shift.scope)} ${n.shift.days>0?"+":""}${n.shift.days} 평일</b>`:x.kind==="snapshot"?` <b>판 확정 ‘${esc(n.label||"")}’</b>`:x.kind==="lock"?` <b>${n.open?"편집 열음":"편집 닫음"}</b>${n.note?" "+esc(n.note):""}`:"")+this.histTag(x)+(n.moved!=null?` <span class="mut">· 날짜 바뀐 업무 ${n.moved} · 완료 ${esc(n.end_before||"")} → ${esc(n.end_after||"")}</span>`:"")+this.undoLink(x,"ub_");
    const show=n.shift?3:12,nc=x.n_changes??x.changes.length;for(const c of x.changes.slice(0,show))s+=`<div style="font-size:12px;padding-left:10px">${c.no!=null?`<span class="lnk" data-n="${c.no}">${c.no}</span> `:""}${esc(c.name)} · ${esc(c.label)} ${esc(c.old??"-")} → ${esc(c.new??"-")}</div>`;
-   if(nc>show)s+=`<div class="mut" style="font-size:12px;padding-left:10px">… 외 ${(nc-show).toLocaleString()}칸</div>`;s+=`</div>`}
-  el.innerHTML=s;el.querySelectorAll(".lnk").forEach(a=>a.onclick=()=>{document.querySelector('nav button[data-t="gr"]').click();goTask(+a.dataset.n)})},
+   if(nc>show)s+=`<div class="mut" style="font-size:12px;padding-left:10px">… 외 ${(nc-show).toLocaleString()}칸</div>`;s+=`<div class="undoBox" id="ub_${x.txn}"></div></div>`}
+  el.innerHTML=s;el.querySelectorAll(".lnk[data-n]").forEach(a=>a.onclick=()=>{document.querySelector('nav button[data-t="gr"]').click();goTask(+a.dataset.n)});this.bindUndo(el)},
  bind(){const b=$("srvSave");if(b)b.onclick=()=>this.save();this.loadHist()},
  async taskHist(no){const el=$("taskHist");if(!el)return;let h=[];try{const r=await fetch(`api/history?uid=${UID.get(no)}&limit=20`,{cache:"no-store"});h=r.ok?await r.json():[]}catch(e){}
   if($("taskHist")!==el)return;if(!h.length){el.textContent="서버에 저장된 고침 없음 (들여온 그대로)";return}
-  el.innerHTML=h.map(x=>`<div><span class="mut">#${x.txn} ${esc(x.at.replace("T"," "))} · ${esc(x.role)}</span> `+
-   x.changes.map(c=>`${esc(c.label)} ${esc(c.old??"-")} → ${esc(c.new??"-")}`).join(" · ")+`</div>`).join("")}};
+  el.innerHTML=h.map(x=>`<div><span class="mut">#${x.txn} ${esc(x.at.replace("T"," "))} · ${esc(x.role)}</span>${this.histTag(x)} `+
+   x.changes.map(c=>`${esc(c.label)} ${esc(c.old??"-")} → ${esc(c.new??"-")}`).join(" · ")+(this.canUndo(x)&&(x.n_changes||0)>x.changes.length?` <span class="mut">(이 저장은 다른 업무도 고침 — 되돌리면 통째로)</span>`:"")+this.undoLink(x,"tub_")+`<div class="undoBox" id="tub_${x.txn}"></div></div>`).join("");this.bindUndo(el)}};
 // 검사 '내 모듈만' 은 SRV·UID 가 생긴 뒤 켠다 (모듈 리더 기본)
 {const mi=$("isMine");if(mi){mi.checked=true;drawIs()}}
 // ---- v0.5 S4 줄 편집 — 한 번에 하나: 미리 계산(서버가 실제로 해 보고 되돌림) → 확인 → 저장 → 새로 불러옴 ----
