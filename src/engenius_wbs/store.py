@@ -245,6 +245,19 @@ def _dep_suffix(d: Dep) -> str:
     return ("" if d.type == "FS" else d.type) + d.lag_text
 
 
+def freeze(tasks, edges, val0: dict[int, float], gaps: list) -> tuple[dict[int, float], dict[int, float], list[float], int]:
+    """날짜가 하나도 움직이지 않게 굳힌다 (들여오기·구조 바꾸기) → (하위 업무 시작 하한, 일하는 평일 수, 선행 느슨함, 움직인 수).
+    선행에 바로 밀리던 업무는 하한 없이 선행을 따르고, 나머지는 지금 시작이 하한. 이미 어긴 선행은 그만큼 느슨하게."""
+    leaves = [t.no for t in tasks.values() if not t.children and 2 * t.no in val0]
+    work = {no: val0[2 * no + 1] - val0[2 * no] for no in leaves}
+    relax = [(-g if g is not None and g < -EPS else 0.0) for g in gaps]
+    _, need = forward(tasks, edges, val0, {no: val0[2 * no] for no in leaves}, work, relax)
+    floor = {no: val0[2 * no] for no in leaves if no not in need or need[no] < val0[2 * no] - EPS}
+    val1, _ = forward(tasks, edges, val0, floor, work, relax)
+    moved = sum(1 for no in leaves if abs(val1[2 * no] - val0[2 * no]) > EPS)
+    return floor, work, relax, moved
+
+
 def split_deliverables(text, cfg: dict) -> list[str]:
     if text is None or not str(text).strip():
         return []
@@ -472,14 +485,7 @@ class Store:
         uid_of = {no: i + 1 for i, (no, _) in enumerate(order)}
 
         # 시작 하한·느슨함 — 고치지 않으면 날짜가 하나도 안 움직이게
-        val0 = an.schedule.val
-        leaves = [t.no for t in tasks.values() if not t.children and 2 * t.no in val0]
-        work = {no: val0[2 * no + 1] - val0[2 * no] for no in leaves}
-        relax = [(-g if g is not None and g < -EPS else 0.0) for g in an.schedule.gaps]
-        _, need = forward(tasks, an.edges, val0, {no: val0[2 * no] for no in leaves}, work, relax)
-        floor = {no: val0[2 * no] for no in leaves if no not in need or need[no] < val0[2 * no] - EPS}
-        val1, _ = forward(tasks, an.edges, val0, floor, work, relax)
-        rep.moved = sum(1 for no in leaves if abs(val1[2 * no] - val0[2 * no]) > EPS)
+        floor, work, relax, rep.moved = freeze(tasks, an.edges, an.schedule.val, an.schedule.gaps)
         rep.floors, rep.relaxed = len(floor), sum(1 for x in relax if x)
 
         txn = self._txn("import", note=json.dumps({"file": path.name, "sha256": sha256_of(path), "tasks": len(tasks)}, ensure_ascii=False))

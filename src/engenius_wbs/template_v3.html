@@ -215,7 +215,10 @@ const fmtD=v=>v==null?"":String(Math.round(v*10)/10);
 function edgeType(e){const s=new Set(e.ex.map(x=>(/^(SS|FF|SF)/.exec(x[2])||[0,"FS"])[1]));return s.size===1?[...s][0]:"FS"}
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const $=id=>document.getElementById(id);
-const LVNAME={1:"구성품",2:"최상위 업무",3:"개발 단계",4:"기술 분야",5:"상위 기술 업무",6:"하위 기술 업무"};
+const LVNAME=D.levels||{1:"구성품",2:"최상위 업무",3:"개발 단계",4:"기술 분야",5:"상위 기술 업무",6:"하위 기술 업무"};
+// 레벨 수·단계·분야 레벨은 설정에서 (5레벨 새 구조 = 구성품·최상위 업무·SAS·산출물 업무·하위 업무, 단계 없음)
+const MAXLV=D.maxlv||6,FLV=Math.max(1,MAXLV-1),PHL=D.phase===undefined?3:D.phase,DIL=D.disc===undefined?4:D.disc;
+const OLDLV=MAXLV===6&&PHL===3&&DIL===4,TAGL=[1,PHL,DIL].filter((x,i,a)=>x&&a.indexOf(x)===i);
 const PAL=["#4e79a7","#f28e2b","#59a14f","#e15759","#76b7b2","#edc948","#b07aa1","#ff9da7","#9c755f","#bab0ac","#1f77b4","#2ca02c","#d62728","#9467bd","#8c564b","#17becf"];
 $("meta").textContent=`${D.source} · 업무 ${D.tasks.length.toLocaleString()} · 선행 관계 ${D.edges.length.toLocaleString()} · 순환 ${D.cycles} · 사업 ${D.cp.start||"-"} ~ ${D.cp.end||"-"} · 주경로 ${D.cp.critical} · 문제 ${D.issues.length.toLocaleString()}`;
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x===b));document.querySelectorAll("section").forEach(s=>s.classList.toggle("on",s.id===b.dataset.t));if(b.dataset.t==="gr"&&!GX&&S.layout==="gantt"){keepView=true;draw()}if(b.dataset.t==="mh")renderMH();if(b.dataset.t==="cp")renderCP();if(b.dataset.t==="co"&&window.COLLAB)COLLAB.render();$("paneTg").style.visibility=b.dataset.t==="gr"?"":"hidden";if(b.dataset.t==="gr"){keepView=true;draw()}});
@@ -224,13 +227,13 @@ function ancExact(no,lv){const a=anc(no,lv);return T.get(a).lv===lv?a:null}
 function path(no){const p=[];let t=T.get(no);while(t){p.unshift(t);t=t.par!=null?T.get(t.par):null}return p}
 function pathText(no){return path(no).map(t=>t.name).join(" › ")}
 // 레벨별 이름 목록 (이름 → 잎 수, 요소 수) — 피벗의 선택지
-const NAMES={};for(let l=1;l<=5;l++){const m=new Map();for(const t of T.values())if(t.lv===l){const e=m.get(t.name)||{leaves:0,n:0,row:t.no};e.leaves+=LEAF.get(t.no);e.n++;m.set(t.name,e)}NAMES[l]=m}
+const NAMES={};for(let l=1;l<=FLV;l++){const m=new Map();for(const t of T.values())if(t.lv===l){const e=m.get(t.name)||{leaves:0,n:0,row:t.no};e.leaves+=LEAF.get(t.no);e.n++;m.set(t.name,e)}NAMES[l]=m}
 // ---- 상태 ----
-const S={f:{1:null,2:null,3:null,4:null,5:null},picks:new Set(),grain:3,lane:1,layout:"gantt",lines:"sel",order:"wbs",sel:null,ppd:null,cp:false};
+const S={f:Object.fromEntries(Array.from({length:FLV},(_,i)=>[i+1,null])),picks:new Set(),grain:3,lane:1,layout:"gantt",lines:"sel",order:"wbs",sel:null,ppd:null,cp:false};
 const ROWIDX=new Map(D.tasks.map((r,i)=>[r[0],i])),COLLAPSED=new Set();
-function passLeaf(no){if(S.cp&&!cpc(no))return false;for(let l=1;l<=5;l++){const f=S.f[l];if(!f)continue;const a=ancExact(no,l);if(a==null||!f.has(T.get(a).name))return false}
+function passLeaf(no){if(S.cp&&!cpc(no))return false;for(let l=1;l<=FLV;l++){const f=S.f[l];if(!f)continue;const a=ancExact(no,l);if(a==null||!f.has(T.get(a).name))return false}
  if(S.picks.size){let ok=false;for(const p of S.picks){if(anc(no,T.get(p).lv)===p){ok=true;break}}if(!ok)return false}return true}
-function deepestFilter(){let d=0;for(let l=1;l<=5;l++)if(S.f[l])d=l;return d}
+function deepestFilter(){let d=0;for(let l=1;l<=FLV;l++)if(S.f[l])d=l;return d}
 // ---- 트리 (누름 = 그 경로로 거르기, 체크 = 손으로 고르기) ----
 const open=new Set();
 function renderTree(){const el=$("treeBody"),E=emh();let h=`<div class="tn tnh"><span class="nm" style="padding-left:2px">WBS 구조</span><span class="ct" title="하위 업무 수">업무</span><span class="mh" title="Man Hours — 아래에 MH 가 적힌 업무가 있으면 아래 합, 없으면 자기 것 (③ 월별 공수와 같은 규칙)">MH</span></div>`;const rec=(list,d)=>{for(const no of list){const t=T.get(no),has=t.kids.length>0,o=open.has(no);
@@ -240,8 +243,8 @@ function renderTree(){const el=$("treeBody"),E=emh();let h=`<div class="tn tnh">
  el.querySelectorAll("input[data-pk]").forEach(x=>{x.onclick=ev=>ev.stopPropagation();x.onchange=()=>{const n=+x.dataset.pk;x.checked?S.picks.add(n):S.picks.delete(n);if(S.picks.size&&S.lane!=="pick"){S.lane="pick"}if(!S.picks.size&&S.lane==="pick")S.lane=0;S.sel=null;syncControls();draw()}});
  el.querySelectorAll(".tn").forEach(x=>x.onclick=()=>pathFilter(+x.dataset.n))}
 function pathFilter(no){nav(()=>pathFilterRaw(no))}
-function pathFilterRaw(no){const t=T.get(no);const p=path(t.kids.length?no:t.par);for(let l=1;l<=5;l++)S.f[l]=null;for(const x of p)if(x.lv<=5)S.f[x.lv]=new Set([x.name]);
- const L=p[p.length-1].lv;S.grain=Math.min(6,L+2);S.lane=L+1<S.grain?L+1:0;S.picks.clear();S.sel=null;for(const x of p)open.add(x.no);
+function pathFilterRaw(no){const t=T.get(no);const p=path(t.kids.length?no:t.par);for(let l=1;l<=FLV;l++)S.f[l]=null;for(const x of p)if(x.lv<=5)S.f[x.lv]=new Set([x.name]);
+ const L=p[p.length-1].lv;S.grain=Math.min(MAXLV,L+2);S.lane=L+1<S.grain?L+1:0;S.picks.clear();S.sel=null;for(const x of p)open.add(x.no);
  syncControls();renderTree();draw();if(!t.kids.length)select(no)}
 $("pickClear").onclick=()=>{S.picks.clear();if(S.lane==="pick")S.lane=0;syncControls();renderTree();draw()};
 // 찾기 — 왼쪽 WBS 구조 안(q) + 조작 줄(q2, 늘 보임). 고르면 그 업무의 묶음으로 들어가 그 업무를 고른다 (묶음이면 그 안으로)
@@ -263,12 +266,12 @@ function bindFind(qi,hi,pop){const q=$(qi),h=$(hi),shut=()=>{h.innerHTML="";if(p
 bindFind("q","hits",false);bindFind("q2","hits2",true);
 document.addEventListener("keydown",ev=>{if(ev.key!=="/"||ev.ctrlKey||ev.altKey||ev.metaKey||/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement||{}).tagName||"")||!$("gr").classList.contains("on"))return;ev.preventDefault();$("q2").focus()});
 // ---- 조작 줄 ----
-function syncControls(){const fl=$("filters");let h="";for(let l=1;l<=5;l++){const f=S.f[l];const txt=!f?"전체":f.size===1?[...f][0]:`${f.size}개`;h+=`<button class="fb${f?" on":""}" data-l="${l}" title="Lv${l} ${LVNAME[l]} · ${esc(txt)}">Lv${l} ${f?esc(txt):LVNAME[l]} ▾</button>`}
+function syncControls(){const fl=$("filters");let h="";for(let l=1;l<=FLV;l++){const f=S.f[l];const txt=!f?"전체":f.size===1?[...f][0]:`${f.size}개`;h+=`<button class="fb${f?" on":""}" data-l="${l}" title="Lv${l} ${LVNAME[l]} · ${esc(txt)}">Lv${l} ${f?esc(txt):LVNAME[l]} ▾</button>`}
  if(S.picks.size)h+=`<span class="mut">트리 체크 ${S.picks.size}개</span>`;if(S.cp)h+=`<span class="chip">주경로·준주경로만 <span class="x" id="cpOff" title="끄기">✕</span></span>`;fl.innerHTML=h;
  if(S.cp)$("cpOff").onclick=()=>{S.cp=false;S.sel=null;syncControls();draw()};fl.querySelectorAll(".fb").forEach(b=>b.onclick=ev=>openPop(+b.dataset.l,b));
  const minG=Math.max(2,deepestFilter()+1,...[...S.picks].map(p=>T.get(p).lv+1));if(S.grain<minG)S.grain=minG;
- const g=$("grain");g.innerHTML="";for(let l=Math.max(2,1);l<=6;l++)g.innerHTML+=`<option value="${l}"${l===S.grain?" selected":""}${l<minG?" disabled":""}>Lv${l} ${LVNAME[l]}</option>`;
- const ln=$("lane");ln.innerHTML=`<option value="0"${S.lane===0?" selected":""}>없음</option>`;for(let l=1;l<S.grain&&l<=4;l++)ln.innerHTML+=`<option value="${l}"${S.lane===l?" selected":""}>Lv${l} ${LVNAME[l]} 이름별</option>`;
+ const g=$("grain");g.innerHTML="";for(let l=Math.max(2,1);l<=MAXLV;l++)g.innerHTML+=`<option value="${l}"${l===S.grain?" selected":""}${l<minG?" disabled":""}>Lv${l} ${LVNAME[l]}</option>`;
+ const ln=$("lane");ln.innerHTML=`<option value="0"${S.lane===0?" selected":""}>없음</option>`;for(let l=1;l<S.grain&&l<=MAXLV-2;l++)ln.innerHTML+=`<option value="${l}"${S.lane===l?" selected":""}>Lv${l} ${LVNAME[l]} 이름별</option>`;
  if(S.picks.size)ln.innerHTML+=`<option value="pick"${S.lane==="pick"?" selected":""}>고른 항목별</option>`;if(typeof S.lane==="number"&&S.lane>=S.grain)S.lane=0;
  $("layout").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.v===S.layout));
  $("lines").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.v===S.lines));
@@ -298,12 +301,17 @@ function firstName(l){const f=S.f[l];if(f&&f.size)return [...f][0];const e=[...N
 $("quick").querySelectorAll("button[data-q]").forEach(b=>b.onclick=()=>{$("mQuick").open=false;nav(()=>quickView(b))});
 document.addEventListener("mousedown",ev=>document.querySelectorAll("details.menu[open]").forEach(d=>{if(!d.contains(ev.target))d.open=false}));
 function quickView(b){const q=b.dataset.q;S.sel=null;S.picks.clear();S.cp=q==="cp";
- if(q==="cp"){for(let l=1;l<=5;l++)S.f[l]=null;S.grain=6;S.lane=3;S.order="start";S.layout="gantt";$("chk").checked=true}
- if(q==="phase"){for(let l=1;l<=5;l++)S.f[l]=null;const n=firstName(3);S.f[3]=n?new Set([n]):null;S.grain=5;S.lane=4}
- else if(q==="disc"){for(let l=1;l<=5;l++)S.f[l]=null;const n=firstName(4);S.f[4]=n?new Set([n]):null;S.grain=5;S.lane=3}
- else if(q==="level"){for(let l=1;l<=5;l++)S.f[l]=null;S.grain=4;S.lane=0}
- else if(q==="picks"){for(let l=1;l<=5;l++)S.f[l]=null;S.lane=0;if(!$("tgTree").checked)applyPanes(true,$("tgSide").checked,true);$("side").innerHTML='<div class="mut">왼쪽 트리에서 모아 볼 항목들을 체크하세요 — 레벨이 달라도 됩니다. 체크하면 줄이 "고른 항목별"로 바뀝니다.</div>'}
- syncControls();renderTree();draw();if(q==="phase")openPop(3,$("filters").querySelector('[data-l="3"]'));if(q==="disc")openPop(4,$("filters").querySelector('[data-l="4"]'))}
+ if(q==="cp"){for(let l=1;l<=FLV;l++)S.f[l]=null;S.grain=MAXLV;S.lane=PHL||DIL||1;S.order="start";S.layout="gantt";$("chk").checked=true}
+ if(q==="phase"){for(let l=1;l<=FLV;l++)S.f[l]=null;const n=firstName(PHL);S.f[PHL]=n?new Set([n]):null;S.grain=Math.min(MAXLV,PHL+2);S.lane=DIL&&DIL>PHL&&DIL<S.grain?DIL:0}
+ else if(q==="disc"){for(let l=1;l<=FLV;l++)S.f[l]=null;const n=firstName(DIL);S.f[DIL]=n?new Set([n]):null;S.grain=Math.min(MAXLV,DIL+1);S.lane=PHL&&PHL<DIL?PHL:1}
+ else if(q==="level"){for(let l=1;l<=FLV;l++)S.f[l]=null;S.grain=DIL||4;S.lane=0}
+ else if(q==="picks"){for(let l=1;l<=FLV;l++)S.f[l]=null;S.lane=0;if(!$("tgTree").checked)applyPanes(true,$("tgSide").checked,true);$("side").innerHTML='<div class="mut">왼쪽 트리에서 모아 볼 항목들을 체크하세요 — 레벨이 달라도 됩니다. 체크하면 줄이 "고른 항목별"로 바뀝니다.</div>'}
+ syncControls();renderTree();draw();if(q==="phase")openPop(PHL,$("filters").querySelector(`[data-l="${PHL}"]`));if(q==="disc")openPop(DIL,$("filters").querySelector(`[data-l="${DIL}"]`))}
+// 빠른 보기 글자 — 옛 6레벨 구조가 아니면 레벨 이름으로 (단계 레벨이 없으면 '단계 하나' 를 숨김)
+if(!OLDLV){const qb=q=>document.querySelector(`button[data-q="${q}"]`),N=l=>esc(LVNAME[l]||("Lv"+l));
+ if(PHL&&DIL)qb("phase").innerHTML=`<b>${N(PHL)} 하나 · ${N(DIL)}별 줄</b><span>${N(PHL)} 하나를 고르고, 줄은 ${N(DIL)}별, 상자는 ${N(Math.min(MAXLV,PHL+2))}</span>`;else qb("phase").style.display="none";
+ if(DIL)qb("disc").innerHTML=`<b>${N(DIL)} 하나 · 모든 ${N(PHL&&PHL<DIL?PHL:1)}</b><span>${N(DIL)} 하나를 고르고, 모든 ${N(1)}${PHL&&PHL<DIL?"·"+N(PHL):""}에서 모아 줄은 ${N(PHL&&PHL<DIL?PHL:1)}별, 상자는 ${N(Math.min(MAXLV,DIL+1))}</span>`;else qb("disc").style.display="none";
+ qb("cp").innerHTML=`<b>주경로만</b><span>주경로·준주경로 하위 업무만, 줄은 ${N(PHL||DIL||1)}별, 시작일 순</span>`}
 // ---- 뭉치기 ----
 let G=null;
 function laneKeyOf(no){if(S.lane==="pick"){for(const p of S.picks)if(anc(no,T.get(p).lv)===p)return "p"+p;return "p0"}if(!S.lane)return "";const a=ancExact(no,S.lane);return a==null?"":T.get(a).name}
@@ -535,14 +543,14 @@ $("zi").onclick=()=>S.layout==="gantt"?ganttZoom(1.3):zoom(1/1.3);$("zo").onclic
 $("zf").onclick=()=>{if(S.layout==="gantt"){S.ppd=null;keepView=false;draw()}else fit()};window.onresize=()=>{if(S.layout!=="gantt")fit();if($("mh").classList.contains("on"))renderMH()};
 function select(n){S.sel=n;if(!ganttFast()){keepView=true;draw()}if(SHDLG.shown()&&!SHIFT)SHDLG.open(n)}
 // ---- '지금 보기' 문장 · 보기 주소 ----
-function nowSentence(){const parts=[];for(let l=1;l<=5;l++){const f=S.f[l];if(!f)continue;const a=[...f];parts.push(a.length<=3?a.join("·"):`${LVNAME[l]} ${a.length}개`)}
+function nowSentence(){const parts=[];for(let l=1;l<=FLV;l++){const f=S.f[l];if(!f)continue;const a=[...f];parts.push(a.length<=3?a.join("·"):`${LVNAME[l]} ${a.length}개`)}
  let s=parts.length?parts.join("의 "):"";if(S.picks.size)s+=(parts.length?" 중 ":"")+`트리에서 고른 ${S.picks.size}개`;if(!s)s="전체";if(S.cp)s="주경로·준주경로 — "+s;
  s+=` 를 Lv${S.grain} ${LVNAME[S.grain]} 상자로`;s+=S.lane==="pick"?", 줄은 고른 항목별":S.lane?`, 줄은 ${LVNAME[S.lane]}별`:", 줄 없음";return s}
 function nowSel(){if(S.sel==null||!T.has(S.sel))return "";const t=T.get(S.sel);return `<b>고른 것</b> ${esc(t.wbs+" "+t.name)} <span class="mut">${t.st||"-"} ~ ${t.fi||"-"}</span> ${$("tgSide").checked?"":`<span class="lnk" id="nowSide" title="오른쪽에 선행·후속과 고치기 칸을 엽니다">상세·고치기</span> · `}<span class="lnk" id="nowShift" title="이 업무(묶음)의 일정을 통째로 옮기기">일정 옮기기</span> <span class="mut">|</span> `}
 function renderNow(){$("nowText").innerHTML=nowSel()+`<b style="font-weight:normal">지금 보기:</b> ${esc(nowSentence())} <span class="mut">— 상자 ${G.nodes.size} · 선 ${[...G.edges.values()].filter(e=>!e.ext).length}${G.handoff.size?" · 넘겨받기 "+[...G.handoff.values()].reduce((a,b)=>a+b,0):""} · 밖 ${G.inN}/${G.outN}${G.nodes.size>300?" · 상자가 많습니다 — 거르기를 더하면 읽기 쉽습니다":""}</span>`;
  $("stat").textContent=`뭉쳐진 안쪽 선 ${G.internal}`;const a=$("nowSide");if(a)a.onclick=()=>{$("tgSide").checked=true;togglePanes()};const b=$("nowShift");if(b)b.onclick=()=>SHDLG.open(S.sel)}
-function writeHash(){const st={f:{},cp:S.cp?1:0,k:[CP.crit,CP.near],p:[...S.picks],g:S.grain,l:S.lane,y:S.layout,ln:S.lines,o:S.order,c:$("chk").checked?1:0,e:$("ext").checked?1:0,m:$("msk").checked?1:0};for(let l=1;l<=5;l++)if(S.f[l])st.f[l]=[...S.f[l]];try{history.replaceState(history.state||{d:0},"","#"+encodeURIComponent(JSON.stringify(st)))}catch(e){}renderCrumb()}
-function readHash(){try{const h=decodeURIComponent(location.hash.slice(1));if(!h)return false;const st=JSON.parse(h);for(let l=1;l<=5;l++)S.f[l]=st.f&&st.f[l]?new Set(st.f[l]):null;S.picks=new Set((st.p||[]).filter(n=>T.has(n)));S.grain=st.g||3;S.lane=st.l==="pick"?"pick":(+st.l||0);S.layout=["gantt","time","flow"].includes(st.y)?st.y:"gantt";S.lines=["off","sel","hand","all"].includes(st.ln)?st.ln:"sel";S.order=st.o==="start"?"start":"wbs";$("chk").checked=st.c!==0;S.cp=!!st.cp;if(Array.isArray(st.k)){CP.crit=+st.k[0]||0;CP.near=+st.k[1]||0}$("ext").checked=st.e!==0;$("msk").checked=st.m!==0;return true}catch(e){return false}}
+function writeHash(){const st={f:{},cp:S.cp?1:0,k:[CP.crit,CP.near],p:[...S.picks],g:S.grain,l:S.lane,y:S.layout,ln:S.lines,o:S.order,c:$("chk").checked?1:0,e:$("ext").checked?1:0,m:$("msk").checked?1:0};for(let l=1;l<=FLV;l++)if(S.f[l])st.f[l]=[...S.f[l]];try{history.replaceState(history.state||{d:0},"","#"+encodeURIComponent(JSON.stringify(st)))}catch(e){}renderCrumb()}
+function readHash(){try{const h=decodeURIComponent(location.hash.slice(1));if(!h)return false;const st=JSON.parse(h);for(let l=1;l<=FLV;l++)S.f[l]=st.f&&st.f[l]?new Set(st.f[l]):null;S.picks=new Set((st.p||[]).filter(n=>T.has(n)));S.grain=st.g||3;S.lane=st.l==="pick"?"pick":(+st.l||0);S.layout=["gantt","time","flow"].includes(st.y)?st.y:"gantt";S.lines=["off","sel","hand","all"].includes(st.ln)?st.ln:"sel";S.order=st.o==="start"?"start":"wbs";$("chk").checked=st.c!==0;S.cp=!!st.cp;if(Array.isArray(st.k)){CP.crit=+st.k[0]||0;CP.near=+st.k[1]||0}$("ext").checked=st.e!==0;$("msk").checked=st.m!==0;return true}catch(e){return false}}
 $("copyLink").onclick=()=>{writeHash();const url=location.href;const done=()=>{$("copyLink").textContent="복사됨 ✓";setTimeout(()=>$("copyLink").textContent="보기 주소 복사",1500)};
  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(url).then(done,()=>prompt("이 주소를 복사하세요",url));else prompt("이 주소를 복사하세요",url)};
 // ---- 패널 ----
@@ -1183,7 +1191,7 @@ function renderCP(){$("cpCrit").value=CP.crit;$("cpNear").value=CP.near;$("cpNea
  // 묶음별 — 주경로 업무 평일 합
  const G2=new Map();for(const no of lv){if(cpc(no)!==2)continue;const k=cpKey(no),x=G2.get(k)||{n:0,d:0};x.n++;x.d+=cpWd(no);G2.set(k,x)}
  const grows=[...G2.entries()].sort((a,b)=>b[1].d-a[1].d),gmax=grows.length?grows[0][1].d||1:1;if(CP.focus!=null&&!G2.has(CP.focus))CP.focus=null;
- let h=`<div style="padding:2px 0 6px"><b>어디가 일정을 쥐고 있나</b> <span class="mut">— 주경로 업무의 평일 합 · 업무 수</span></div><div class="seg" id="cpGrpBy" style="margin-bottom:6px">${[[1,"구성품"],[2,"최상위"],[3,"단계"],[4,"분야"],[5,"상위 업무"]].map(([l,x])=>`<button data-v="${l}"${l===CP.group?' class="on"':""} title="Lv${l} ${LVNAME[l]}별" style="white-space:nowrap">${x}</button>`).join("")}</div>`;
+ let h=`<div style="padding:2px 0 6px"><b>어디가 일정을 쥐고 있나</b> <span class="mut">— 주경로 업무의 평일 합 · 업무 수</span></div><div class="seg" id="cpGrpBy" style="margin-bottom:6px">${(OLDLV?[[1,"구성품"],[2,"최상위"],[3,"단계"],[4,"분야"],[5,"상위 업무"]]:Array.from({length:FLV},(_,i)=>[i+1,esc(LVNAME[i+1]||"Lv"+(i+1))])).map(([l,x])=>`<button data-v="${l}"${l===CP.group?' class="on"':""} title="Lv${l} ${LVNAME[l]}별" style="white-space:nowrap">${x}</button>`).join("")}</div>`;
  for(const [k,x] of grows)h+=`<div class="cpg${CP.focus===k?" on":""}" data-k="${esc(k)}" title="${esc(k)} — 누르면 오른쪽 목록을 이것만 (다시 누르면 전부)"><span class="nm">${esc(k)}</span><span class="bar"><i style="width:${Math.max(2,x.d/gmax*100)}%"></i></span><span class="v">${Math.round(x.d).toLocaleString()}일 · ${x.n}</span></div>`;
  if(!grows.length)h+=`<div class="mut">이 범위에는 주경로 업무가 없습니다.</div>`;
  h+=`<div class="mut" style="margin-top:8px">같은 날 나란히 가는 주경로 업무는 겹쳐 셈 — 어디를 줄일지 크기를 견주는 용도</div>`;
@@ -1192,10 +1200,10 @@ function renderCP(){$("cpCrit").value=CP.crit;$("cpNear").value=CP.near;$("cpNea
  $("cpGrp").querySelectorAll(".cpg").forEach(r=>r.onclick=()=>{const k=r.dataset.k;CP.focus=CP.focus===k?null:k;renderCP()});
  // 목록 — 시작 순
  const rows=CP.focus==null?lv:lv.filter(no=>cpKey(no)===CP.focus);
- let L=`<table><tr><th>#</th><th></th><th>번호</th><th>WBS</th><th>작업 이름</th><th>구성품</th><th>개발 단계</th><th>기술 분야</th><th>시작</th><th>완료</th><th>평일</th><th>총 여유</th><th>Man Hours</th><th title="간격 0 이하로 이 업무를 바로 밀고 있는 선행">구동 선행</th></tr>`;
+ let L=`<table><tr><th>#</th><th></th><th>번호</th><th>WBS</th><th>작업 이름</th>${TAGL.map(l=>`<th>${esc(LVNAME[l])}</th>`).join("")}<th>시작</th><th>완료</th><th>평일</th><th>총 여유</th><th>Man Hours</th><th title="간격 0 이하로 이 업무를 바로 밀고 있는 선행">구동 선행</th></tr>`;
  const nm=(no,l)=>{const a=ancExact(no,l);return a==null?"":esc(T.get(a).name)};
  rows.slice(0,3000).forEach((no,i)=>{const t=T.get(no),c=cpc(no),dr=cpDrive(no).map(e=>`<span class="lnk" data-n="${e[0]}">${e[0]}</span>${esc(e[2])}`).join(", ");
-  L+=`<tr class="r" data-n="${no}"><td class="n">${i+1}</td><td class="dot${c}">${c===2?"●":"○"}</td><td class="n">${no}</td><td>${esc(t.wbs)}</td><td class="nm" title="${esc(pathText(no))}">${t.ms?"▼ ":""}${esc(t.name)}</td><td>${nm(no,1)}</td><td>${nm(no,3)}</td><td>${nm(no,4)}</td><td>${cpSt(no)}</td><td>${cpFi(no)}</td><td class="n">${fmtD(cpWd(no))}</td><td class="n">${fmtD(SCH.fl.get(no))}</td><td class="n">${t.mh?fmtN(t.mh):""}</td><td>${dr}</td></tr>`});
+  L+=`<tr class="r" data-n="${no}"><td class="n">${i+1}</td><td class="dot${c}">${c===2?"●":"○"}</td><td class="n">${no}</td><td>${esc(t.wbs)}</td><td class="nm" title="${esc(pathText(no))}">${t.ms?"▼ ":""}${esc(t.name)}</td>${TAGL.map(l=>`<td>${nm(no,l)}</td>`).join("")}<td>${cpSt(no)}</td><td>${cpFi(no)}</td><td class="n">${fmtD(cpWd(no))}</td><td class="n">${fmtD(SCH.fl.get(no))}</td><td class="n">${t.mh?fmtN(t.mh):""}</td><td>${dr}</td></tr>`});
  L+="</table>";if(rows.length>3000)L+=`<div class="mut" style="padding:6px">앞 3,000건만 — 전체는 보고서 xlsx '주경로' 시트</div>`;if(!rows.length)L=`<div class="mut" style="padding:20px">목록이 비었습니다.</div>`;
  $("cpList").innerHTML=L;
  const toGr=no=>{document.querySelector('nav button[data-t="gr"]').click();goTask(no)};
@@ -1211,16 +1219,16 @@ $("cpGantt").onclick=()=>{document.querySelector('nav button[data-t="gr"]').clic
 // ---- 안으로·바깥으로·뒤로 ----
 function navDepth(){return(history.state&&history.state.d)||0}
 function nav(fn){try{history.pushState({d:navDepth()+1},"",location.href)}catch(e){}fn()}
-function setDefaultGrain(L){if(!L){S.grain=3;S.lane=1}else{S.grain=Math.min(6,L+2);S.lane=L+1<S.grain?L+1:0}}
+function setDefaultGrain(L){if(!L){S.grain=3;S.lane=1}else{S.grain=Math.min(MAXLV,L+2);S.lane=L+1<S.grain?L+1:0}}
 function deepestF(){for(let l=5;l>=1;l--)if(S.f[l])return l;return 0}
 function upTo(k){nav(()=>{for(let l=k+1;l<=5;l++)S.f[l]=null;S.picks.clear();S.sel=null;setDefaultGrain(k);syncControls();renderTree();draw()})}
 function goUp(){if(S.picks.size&&!deepestF()){nav(()=>{S.picks.clear();S.sel=null;setDefaultGrain(0);syncControls();renderTree();draw()});return}const k=deepestF();if(k)upTo(k-1)}
-function renderCrumb(){let h=`<span class="lnk" data-up="0">전체</span>`;for(let l=1;l<=5;l++){const f=S.f[l];if(!f)continue;const txt=f.size===1?[...f][0]:`Lv${l} ${f.size}개`;h+=` <span class="cs">›</span> `+(l===deepestF()?`<span class="cur">${esc(txt)}</span>`:`<span class="lnk" data-up="${l}">${esc(txt)}</span>`)}
+function renderCrumb(){let h=`<span class="lnk" data-up="0">전체</span>`;for(let l=1;l<=FLV;l++){const f=S.f[l];if(!f)continue;const txt=f.size===1?[...f][0]:`Lv${l} ${f.size}개`;h+=` <span class="cs">›</span> `+(l===deepestF()?`<span class="cur">${esc(txt)}</span>`:`<span class="lnk" data-up="${l}">${esc(txt)}</span>`)}
  if(S.picks.size)h+=` <span class="cs">›</span> <span class="cur">트리에서 고른 ${S.picks.size}개</span>`;
  const el=$("crumbPath");el.innerHTML=h;el.querySelectorAll("[data-up]").forEach(x=>x.onclick=()=>upTo(+x.dataset.up));
  $("navUp").disabled=!deepestF()&&!S.picks.size;$("navBack").disabled=navDepth()<1}
 $("navUp").onclick=goUp;$("navBack").onclick=()=>{if(navDepth()>0)history.back()};
-window.addEventListener("popstate",()=>{closePop();S.sel=null;if(!readHash()){for(let l=1;l<=5;l++)S.f[l]=null;S.picks.clear();setDefaultGrain(0)}syncControls();renderTree();draw()});
+window.addEventListener("popstate",()=>{closePop();S.sel=null;if(!readHash()){for(let l=1;l<=FLV;l++)S.f[l]=null;S.picks.clear();setDefaultGrain(0)}syncControls();renderTree();draw()});
 for(const r of ROOTS)open.add(r);
 try{if(!history.state)history.replaceState({d:0},"",location.href)}catch(e){}
 if(!readHash()){S.grain=3;S.lane=1;S.layout="gantt";S.lines="sel"}

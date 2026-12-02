@@ -334,7 +334,10 @@ def read_wbs(path: str | Path, cfg: dict, sheet: str | None = None) -> Wbs:
 
 
 def link_tree(tasks: dict[int, Task], by_code: dict[str, int], issues: list[Issue], cfg: dict) -> None:
-    """WBS 코드로 상위·하위를 잇고, 구성품·개발 단계·기술 분야 이름을 물려준다."""
+    """WBS 코드로 상위·하위를 잇고, 구성품·개발 단계·기술 분야 이름을 물려준다.
+    가장 깊은 레벨에 맞춰 cfg 의 레벨 이름표를 고른다 (config.fit_levels — 5레벨 새 구조면 SAS·산출물 업무·하위 업무)."""
+    from .config import fit_levels
+    fit_levels(cfg, max((t.level for t in tasks.values()), default=0))
     for t in tasks.values():
         if t.level == 1:
             continue
@@ -348,7 +351,8 @@ def link_tree(tasks: dict[int, Task], by_code: dict[str, int], issues: list[Issu
         if t.indent <= tasks[p].indent and (t.indent or tasks[p].indent):
             issues.append(Issue("P07", t.no, t.excel_row, t.wbs,
                                 detail=f"들여쓰기 {t.indent}칸 · 상위({tasks[p].wbs}) {tasks[p].indent}칸"))
-    lv = {"module": cfg["module_level"], "phase": cfg["phase_level"], "discipline": cfg["discipline_level"]}
+    lv = {k: v for k, v in (("module", cfg.get("module_level")), ("phase", cfg.get("phase_level")),
+                             ("discipline", cfg.get("discipline_level"))) if v}
     for t in sorted(tasks.values(), key=lambda x: x.level):
         p = tasks[t.parent] if t.parent is not None else None
         for attr, level in lv.items():

@@ -25,6 +25,7 @@ Tool 온톨로지·워크플로 온톨로지·자료 조사의 형제 저장소.
 ```
 python -m engenius_wbs build <WBS.xlsx> [--sheet 시트] [--out 폴더]     # 사내: WBS 엑셀을 scripts\build.bat 에 끌어다 놓기
 python -m engenius_wbs apply <WBS.xlsx> <변경.json> [--out 폴더]      # 가정 편집 반영 → 새 판 엑셀 (scripts\apply.bat 에 두 파일을 함께 끌어다 놓기)
+python -m engenius_wbs reshape <옛 WBS.xlsx> [--tollgate]              # v0.8: Lv3 단계를 빼고 SAS 가 Lv3 인 새 구조 엑셀 (scripts\reshape.bat — docs/08)
 python -m engenius_wbs import <WBS.xlsx> [--db 파일] [--force|--ask]    # v0.5 S1: 엑셀 → 도구 DB (data/real/wbs.db) — scripts\import.bat 에 끌어다 놓기 (있으면 덮어쓸지 물음)
 python -m engenius_wbs export [--db 파일] [--out 파일.xlsx]             # 도구 DB → 원본 양식 엑셀 — scripts\export.bat
 python -m engenius_wbs role add <ID> --label 역할이름 --kind admin|leader|viewer [--module Lv1]   # v0.5 S2 역할 계정 (scripts\role.bat)
@@ -40,7 +41,7 @@ python -m pytest                                                     # scripts\s
 1. GitHub `aerogyu/En-genius-WBS-Ontology` → **Code → Download ZIP** (`En-genius-WBS-Ontology-main.zip`, 약 1 MB — 합성 WBS 엑셀 포함) → 반입.
 2. 풀어서 **Tool 온톨로지와 같은 부모 폴더**에 둔다 — 예: `C:\EnGenius\engenius-wbs-ontology` (옆에 `C:\EnGenius\engenius-tool-ontology` 가 있어야 한다).
    다른 곳이면 `scripts\env.bat` 의 `TOOL_ONTO_DIR` 를 Tool 온톨로지 폴더로 고친다. 따로 설치할 것 없음 (그쪽 `.venv` 를 쓴다).
-3. `scripts\selftest.bat` 더블클릭 → `105 passed` · `rc=0`.
+3. `scripts\selftest.bat` 더블클릭 → `111 passed` · `rc=0`.
 4. WBS 엑셀(.xlsx — 첫 시트를 읽는다)을 `scripts\build.bat` 위에 끌어다 놓기 → 출력 폴더의 `wbs_view.html`(브라우저)·`report.xlsx`.
    WBS 가 첫 시트가 아니면: `scripts\env.bat` 실행 뒤 `"%PY%" -m engenius_wbs build <파일> --sheet <시트 이름>`.
 5. `P01 헤더를 찾지 못함` 이면 헤더 문구가 별칭에 없다 → `config\wbs.yaml` 을 `data\real\config\wbs.yaml` 로 복사해 `columns` 에 그 문구를 더한다.
@@ -52,7 +53,10 @@ python -m pytest                                                     # scripts\s
    → 원본 옆에 `<원본>_수정_v01.xlsx`(원본 형식 그대로, 바뀐 칸만 고침, 원본은 그대로) + `.changes.json`(무엇을 고쳤나), 이어서 그 파일로 build.
    날짜는 '간격 유지' 규칙으로 다시 짠다 — 선행에 바로 밀리던 업무는 따라 움직이고, 여유가 있던 업무는 여유를 다 쓸 때까지 그대로, 새로 더한 선행은 미는 쪽으로만.
    선행을 지워도 저절로 당겨지지 않는다 (당기려면 시작을 고친다). 행 추가·삭제는 아직 안 된다.
-7. 밖으로 가져올 수 있는 것은 `run_log.json` 의 건수(문제 코드별 건수·업무 수·걸린 시간)뿐 — 보고서·HTML·TTL 은 업무 이름이 든 사내 자료.
+7. **새 구조(Tollgate 없음, SAS = Lv3)로 보기**: 옛 WBS 엑셀을 `scripts\reshape.bat` 에 끌어다 놓기 → 원본 옆 `<원본>_새구조.xlsx`
+   ('RESULT: OK' · '날짜가 움직인 하위 업무 0' · '다시 들여와 대조: 일치' 확인, 자세한 것은 그 파일의 '변환 요약'·'대응표' 시트) → 그 파일을 `import.bat`(서버) 또는 `build.bat`(보기 HTML) 에.
+   레벨 이름(구성품·최상위 업무·SAS·산출물 업무·하위 업무)은 자동. Tollgate 를 ▼ 로 남기려면 `scripts\reshape.bat <파일> --tollgate` (docs/08).
+8. 밖으로 가져올 수 있는 것은 `run_log.json` 의 건수(문제 코드별 건수·업무 수·걸린 시간)뿐 — 보고서·HTML·TTL 은 업무 이름이 든 사내 자료.
 
 ## 산출물 (`output/<시각>/`)
 

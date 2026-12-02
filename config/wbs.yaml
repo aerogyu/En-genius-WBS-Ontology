@@ -36,6 +36,23 @@ levels:
 module_level: 1
 phase_level: 3
 discipline_level: 4
+# 보고서 '요약' 시트 (레벨: 시트 이름) — 레벨 요소마다 엑셀 날짜·하위 범위·MH·밖 출입
+summary_sheets: {3: 단계 요약, 4: 분야 요약}
+
+# 레벨 수가 다른 WBS — WBS 의 가장 깊은 레벨이 여기 적힌 수이면 위 levels·phase_level·discipline_level·summary_sheets 대신 이것.
+# 2026-12 새 구조: Lv3 Tollgate(개발 단계)를 빼고 SAS 가 Lv3, 산출물 수준 업무가 Lv4, 그 하위 업무가 Lv5 (reshape 명령이 옛 WBS 를 이 모양으로).
+# 사내 조정본(data/real/config/wbs.yaml)에 이 항목이 없으면 config/wbs.yaml 의 것을 쓴다.
+levels_by_depth:
+  5:
+    levels:
+      1: {class: Module,          label: 구성품}
+      2: {class: TopTask,         label: 최상위 업무}
+      3: {class: Sas,             label: SAS}
+      4: {class: DeliverableTask, label: 산출물 업무}
+      5: {class: Task,            label: 하위 업무}
+    phase_level: null
+    discipline_level: 3
+    summary_sheets: {3: SAS 요약, 4: 산출물 업무 요약}
 
 # 날짜 글자 형식: '27-01-01 (금)' — 두 자리 연도에 더할 세기
 century: 2000

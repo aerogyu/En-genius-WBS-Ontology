@@ -124,6 +124,9 @@ def w_module_level(tasks: dict[int, Task]) -> int:
 def analyze(w: Wbs, cfg: dict | None = None) -> Analysis:
     sc = (cfg or {}).get("schedule") or {}
     tasks = w.tasks
+    if cfg and cfg.get("levels"):
+        from .config import fit_levels
+        fit_levels(cfg, max((t.level for t in tasks.values()), default=0))
     issues: list[Issue] = []
     edges: list[Edge] = []
 
@@ -233,9 +236,10 @@ def analyze(w: Wbs, cfg: dict | None = None) -> Analysis:
                     parts.append("G열 역방향에만 " + ", ".join(map(str, less[:10])))
                 iss("C07", t, " · ".join(parts))
 
-    # 고립 하위 업무
+    # 고립 하위 업무 (가장 깊은 레벨 — 옛 구조 Lv6 · 새 구조 Lv5)
+    deep = max(((cfg or {}).get("levels") or {6: None}).keys())
     for t in tasks.values():
-        if not t.is_summary and t.level >= 6 and not preds_of.get(t.no) and not succs_of.get(t.no):
+        if not t.is_summary and t.level >= deep and not preds_of.get(t.no) and not succs_of.get(t.no):
             iss("C08", t)
 
     # 앞쪽·뒤쪽 전체 (순환 안 업무는 순환 간선을 빼고 셈 — 근사)

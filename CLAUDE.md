@@ -29,7 +29,8 @@ MS Project 로 만든 사업 WBS 엑셀(약 12,800행, Lv1~Lv6)의 **선행 작�
 - `src/engenius_wbs/parse.py` — 헤더 찾기·값 읽기(날짜·기간·선행 표기)·트리 잇기, 문제 코드 표 `ISSUES` (P·C)
 - `analyze.py` — C01~C12 · 순환(Tarjan) · 앞쪽/뒤쪽 전체(비트셋) · 사건 그래프 CPM(업무마다 시작·완료 사건, 상위 묶음은 감쌈) · 분야 간 흐름
 - `rdfout.py` (wbs.ttl·derived.ttl) · `report.py` (xlsx 9시트) · `workload.py` (월별 공수 — 가장 아래 적힌 MH 를 시작~완료 평일에 고르게) · `viz.py` (HTML 한 장, 데이터 JSON 내장) · `synth.py` (가짜 WBS + 심은 문제 = 테스트 골든)
-- `config/wbs.yaml` — 헤더 별칭·인명 칸·레벨 이름·단위 (사내 조정본 `data/real/config/wbs.yaml`)
+- `reshape.py` (v0.8) — 옛 WBS(Lv3 단계) → 새 구조(SAS = Lv3) 엑셀. 임시 DB 에 들여와 줄을 옮기고 `store.freeze` 로 날짜를 굳혀 내보낸 뒤 다시 들여와 대조
+- `config/wbs.yaml` — 헤더 별칭·인명 칸·레벨 이름·단위 (사내 조정본 `data/real/config/wbs.yaml`) · `levels_by_depth`(가장 깊은 레벨로 이름표 자동 — `config.fit_levels`)
 - 서버 쪽 (v0.5): `store.py`(SQLite 정본) · `server.py` · `auth.py`·`winauth.py` · `edit.py`(칸) · `rows.py`(줄) · `bulk.py`(일정 옮기기 — v0.6) · `undo.py`(저장 되돌리기 — v0.7.1) · `snapshot.py`(판 확정·비교) · `backup.py` · `collab.py`(수정 요청·편집 열림/닫힘)
 - 실행: `<Tool 온톨로지>\.venv\Scripts\python -m engenius_wbs build <xlsx>` (PYTHONPATH=src, PYTHONUTF8=1) · 사내 `scripts\build.bat` 에 끌어다 놓기
 
@@ -152,10 +153,19 @@ MS Project 로 만든 사업 WBS 엑셀(약 12,800행, Lv1~Lv6)의 **선행 작�
   - **화면**: ④ 최근 저장·업무 이력 줄마다 `↩ 되돌리기` → 미리 계산 → 확인 → 새로 불러옴. 거절 까닭·겹친 업무·뒤 저장 표시. '#n 에서 되돌림' · '↩ #n 되돌림'. 되돌린 저장은 단추 숨김.
   - 합성 12,827행: 판 2 DB 올리기 0.09초 · 전체 +20 기록 149줄 · 되돌리기 미리 1.3초·저장 1.4초 → 처음과 같음 · 섞인 저장 3개를 뒤에서부터 → 처음과 같음 · 브라우저로 같은 흐름·거절·역할별 단추 · 콘솔 오류 0. pytest 105.
   - 안 한 것 (Q1): 확정한 판으로 통째 되돌리기. **실제 WBS 미확인.**
+- [x] **v0.8 구조 바꾸기 (2026-12-02, docs/08 — 사내 WBS 개편: Lv3 Tollgate 없앰 · SAS = Lv3 · Lv4 산출물 업무 · Lv5 하위 업무, 새 WBS 엔 일정 없음)**:
+  Leo 답: 레벨 대응 = 한 레벨 빼기 · 같은 이름 SAS 합침 · Tollgate 는 지금도 기간 0 줄이 없어 안 보임 → 옵션 · 서버에 넣어 지정된 사용자가 둘러봄.
+  - `reshape` 명령·`scripts\reshape.bat`: 옛 Lv3 뺌 · 옛 Lv4 → SAS(같은 Lv2 아래 같은 이름 합침, 단계 순서로 이어 붙임) · 합친 묶음 안 같은 이름은 ` (옛 단계)` 붙임(`--no-phase-tag`) ·
+    `--tollgate` = Lv2 아래 기간 0 줄 'Tollgate · 단계'(기본 끔). 없어지는 줄의 선행은 아래 단위로 (후속 시작 쪽 = 단위 모두, 그 밖 = 지금 가장 늦게 끝나는/먼저 시작하는 단위 하나 — 지금 날짜에선 같음).
+    `store.freeze`(import 와 같은 함수)로 날짜 이동 0 → 원본 양식 `<원본>_새구조.xlsx` + '변환 요약'·'대응표'·'이름 겹침' 시트 → 다시 들여와 대조. 이미 바꾼 구조는 거절.
+  - 레벨 일반화: `config.fit_levels`(트리 이을 때) — 가장 깊은 레벨 5 → 구성품·최상위 업무·SAS·산출물 업무·하위 업무, phase 없음, discipline = 3, 요약 시트 'SAS 요약'·'산출물 업무 요약'.
+    보기 HTML(LVNAME·거르기·묶기·줄·빠른 보기·주경로 묶음·표 머리) · 보고서 머리 · C08 · 줄 편집 최대 레벨이 따름. 사내 조정본에 항목이 없으면 기본 설정 것. 옛 6레벨 화면 그대로.
+  - 합성 12,827행: 31초 · 업무 → 12,351 (SAS 196) · 하위 업무·선행·MH 합·사업 기간 같음 · 날짜 이동 0 · 대조 일치 · `--tollgate` Tollgate 84.
+    손 셈 21행 WBS 로 내려 붙이기 확인 · 서버(역할 옮김·이동 0) 브라우저 확인 · 콘솔 오류 0. pytest 111. **실제 WBS 미확인** (사내 '변환 요약' 숫자 확인 필요).
 - **휴일 달력 보류** (Leo 2026-11-19: 휴일 목록을 사내에서 받을 수 없음) — 평일 = 월~금 그대로.
 - [x] 합성 WBS `data/synthetic/wbs_synthetic.xlsx`(기본값 12,827행·seed 7, 일반 명칭만) 저장소에 올림 (Leo 2026-11-04) — synth 를 바꾸면 다시 만들어 커밋.
 - [ ] Leo 확인 — 사내 실제 WBS 로 돌려 보기 v2 보기(헤더 이름이 별칭에 있는지, 문제 코드별 건수), 보기 HTML 이 쓸 만한지
-- [ ] 다음 후보: 판을 넘는 ID 이어받기(레지스트리) · WBS 트리·간트 화면 · 산출물 ↔ 자료 조사 유형 · 분야 ↔ Tool 온톨로지 파트 약칭 · 워크플로 온톨로지 단계와 대조 · TTL 쓰기 속도
+- [ ] 다음 후보: 새 WBS 엑셀(일정 없음)이 나오면 옛 날짜 이어받기(이름·코드 짝짓기) · 판을 넘는 ID 이어받기(레지스트리) · WBS 트리·간트 화면 · 산출물 ↔ 자료 조사 유형 · 분야 ↔ Tool 온톨로지 파트 약칭 · 워크플로 온톨로지 단계와 대조 · TTL 쓰기 속도
 - 원격: `origin` = GitHub `aerogyu/En-genius-WBS-Ontology` (비공개, Leo 가 만듦 2026-10-29) — 커밋 즉시 push.
 
 ## Leo 와 일하는 방식

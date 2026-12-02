@@ -37,10 +37,15 @@ def payload(w: Wbs, a: Analysis, cfg: dict | None = None) -> dict:
           "undated_mh": round(wl.undated_mh, 1), "undated": len(wl.undated), "rows": len(wl.contributors)}
     from .apply import sha256_of
     from .config import load_config, nfkc
-    units = {nfkc(k).lower(): float(v) for k, v in (cfg or load_config())["unit_days"].items()}
+    from .config import fit_levels
+    maxlv = max((t.level for t in w.tasks.values()), default=6)
+    cfg = fit_levels(cfg or load_config(), maxlv)
+    units = {nfkc(k).lower(): float(v) for k, v in cfg["unit_days"].items()}
     src = Path(w.source)
     return {"source": src.name, "sheet": w.sheet, "sha256": sha256_of(src) if src.exists() else "", "units": units,
-            "has": sorted(w.columns), "tasks": tasks, "edges": edges, "issues": issues,
+            "has": sorted(w.columns), "tasks": tasks,
+            "levels": {str(k): v.get("label", f"Lv{k}") for k, v in sorted(cfg["levels"].items())}, "maxlv": maxlv,
+            "phase": cfg.get("phase_level"), "disc": cfg.get("discipline_level"), "edges": edges, "issues": issues,
             "project_days": round(a.project_days, 1), "cycles": len(a.cycles), "mh": mh,
             "cp": {"crit_days": sch.crit_days, "near_days": sch.near_days, "critical": len(sch.critical), "near": len(sch.near),
                    "start": sch.start_date.isoformat() if sch.start_date else "", "end": sch.end_date.isoformat() if sch.end_date else "",

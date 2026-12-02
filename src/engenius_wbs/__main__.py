@@ -6,6 +6,8 @@
         → 가짜 WBS 엑셀 (실데이터 없이 시험할 때)
     apply <원본 WBS.xlsx> <변경 목록.json> [--out 폴더] [--config wbs.yaml] [--force] [--no-build]
         → <원본>_수정_v01.xlsx (원본 형식 그대로, 원본은 안 건드림) + .changes.json, 이어서 그 파일로 build
+    reshape <옛 WBS.xlsx> [--out 파일.xlsx] [--tollgate] [--no-phase-tag] [--drop-level 3] [--sheet 이름] [--config wbs.yaml]
+        → 새 구조 WBS 엑셀 (v0.8 — Lv3 단계를 빼고 SAS 가 Lv3, 같은 이름 SAS 는 합침). 기본 <원본>_새구조.xlsx (원본 옆, 있으면 _v02 …)
     import <WBS.xlsx> [--db data/real/wbs.db] [--sheet 이름] [--config wbs.yaml] [--force]
         → 도구 DB (SQLite 파일 하나, v0.5 S1). 업무마다 고유 ID. 원본과 달라지는 칸은 <db>.import_notes.json 에
     export [--db data/real/wbs.db] [--out 파일.xlsx] [--config wbs.yaml] [--module Lv1 이름·WBS 코드 | --by-module] [--snapshot 판 이름·id]
@@ -537,6 +539,40 @@ def cmd_serve(a) -> int:
     return 0
 
 
+def cmd_reshape(a) -> int:
+    from .reshape import reshape
+
+    src = Path(a.xlsx)
+    if not src.exists():
+        print(f"[NG] 파일이 없다: {src}")
+        return 2
+    cfg = load_config(a.config)
+    try:
+        r = reshape(src, cfg, a.out, a.sheet, a.drop_level, a.tollgate, not a.no_phase_tag)
+    except Exception as e:                                # 엑셀이 아니거나 이미 바꾼 구조 포함
+        print(f"[NG] 바꾸지 못함: {type(e).__name__}: {e}")
+        return 2
+    lv = lambda d: " · ".join(f"Lv{k} {v:,}" for k, v in d.items())
+    print(f"[reshape] {src.name} → {r.out}  ({r.seconds}초)")
+    print(f"  · 업무 {r.tasks_before:,} → {r.tasks_after:,}  (전 {lv(r.levels_before)} / 후 {lv(r.levels_after)})")
+    print(f"  · 뺀 Lv{a.drop_level} {r.dropped} · 새 SAS {r.sas} (둘 이상 합친 것 {r.sas_merged}, 합쳐져 없어진 줄 {r.sas_rows_gone})"
+          + (f" · Lv{a.drop_level} 인데 아래가 없어 둔 줄 {r.phase_leaves}" if r.phase_leaves else "")
+          + (f" · Tollgate 줄 {r.milestones}" if a.tollgate else ""))
+    print(f"  · 선행 {r.deps_before:,} → {r.deps_after:,} — 없어지는 줄에 걸린 {r.deps_moved:,}개를 아래로 (생긴 것 {r.deps_new:,}"
+          + (f", Tollgate 줄로 {r.deps_gate:,}" if a.tollgate else "") + f") · 하나로 고른 것 {r.approx} · 겹쳐 하나로 {r.dup} · 버림 {r.self_dep + r.no_unit}")
+    print(f"  · 이름 뒤 (옛 단계) {r.tagged} · 같은 묶음 안 같은 이름 {len(r.same_names)} · 합친 SAS 투입인력 비움 {r.staff_cleared}"
+          + (f" · 뺀 단계 줄의 산출물 {r.deliv_lost} (--tollgate 면 그 줄로)" if r.deliv_lost else ""))
+    print(f"  · Man Hours {r.mh_before:,.1f} → {r.mh_after:,.1f} · 사업 {r.start_before}~{r.end_before} → {r.start_after}~{r.end_after}"
+          f" · 주경로 하위 업무 {r.critical_before:,} → {r.critical_after:,} · 순환 {r.cycles_before} → {r.cycles_after}")
+    print(f"  · 날짜가 움직인 하위 업무 {r.moved} (0 이어야 한다)")
+    print(f"  · 다시 들여와 대조: {'일치' if r.check_same and not r.check_moved else '다름'}  — 자세한 것은 그 파일의 '변환 요약'·'대응표' 시트")
+    if not r.ok():
+        print("[NG] 날짜·MH·사업 기간 중 달라진 것이 있다 — 이 파일은 쓰지 말고 알려 줄 것")
+        return 1
+    print("  다음: 이 파일을 import.bat 에 끌어다 놓으면 서버 DB 로 (5레벨 이름표는 자동) · build.bat 이면 보기 HTML")
+    return 0
+
+
 def cmd_synth(a) -> int:
     from .synth import generate
     out = Path(a.out)
@@ -568,6 +604,14 @@ def main(argv=None) -> int:
     p.add_argument("--config")
     p.add_argument("--force", action="store_true", help="원본 sha256 이 달라도 적용")
     p.add_argument("--no-build", action="store_true", help="새 엑셀로 build 하지 않음")
+    rh = sub.add_parser("reshape", help="옛 WBS(Lv3 단계)를 새 구조(SAS 가 Lv3)로 바꾼 엑셀을 쓴다 (v0.8)")
+    rh.add_argument("xlsx")
+    rh.add_argument("--out", help="새 파일 (기본 <원본>_새구조.xlsx — 원본 옆, 있으면 _v02 …)")
+    rh.add_argument("--sheet")
+    rh.add_argument("--config")
+    rh.add_argument("--drop-level", type=int, default=3, help="뺄 레벨 (기본 3 = Tollgate·개발 단계)")
+    rh.add_argument("--tollgate", action="store_true", help="뺀 단계마다 Lv2 아래 기간 0 줄(Tollgate)을 남긴다 — 간트 ▼")
+    rh.add_argument("--no-phase-tag", action="store_true", help="합친 묶음 안 같은 이름에 (옛 단계 이름)을 붙이지 않는다")
     default_db = str(REPO_ROOT / "data" / "real" / "wbs.db")
     i = sub.add_parser("import", help="WBS 엑셀을 도구 DB 로 들여온다 (v0.5 S1)")
     i.add_argument("xlsx")
@@ -620,7 +664,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     return {"build": cmd_build, "synth": cmd_synth, "apply": cmd_apply, "import": cmd_import, "export": cmd_export,
             "role": cmd_role, "account": cmd_account, "serve": cmd_serve, "snapshot": cmd_snapshot, "backup": cmd_backup,
-            "restore": cmd_restore}[a.cmd](a)
+            "restore": cmd_restore, "reshape": cmd_reshape}[a.cmd](a)
 
 
 if __name__ == "__main__":
